@@ -2,8 +2,10 @@ import streamlit as st
 import mysql.connector
 import pandas as pd
 from datetime import datetime
+from login import cek_login 
 
-st.set_page_config(page_title="Toko Parfum", page_icon="🧴", layout="wide")
+st.set_page_config(page_title="Toko Parfum", layout="wide")
+cek_login() 
 
 
 # ---------------------------------------------------------------
@@ -82,7 +84,7 @@ def label_varian(r):
 # Halaman: Dashboard
 # ---------------------------------------------------------------
 def page_dashboard():
-    st.header("📊 Dashboard")
+    st.header(" Dashboard")
     pj = query("SELECT * FROM penjualan")
     stok = get_stok()
     member = query("SELECT COUNT(*) AS n FROM pelanggan WHERE tipe_pelanggan='member'")
@@ -107,20 +109,20 @@ def page_dashboard():
     st.subheader("Stok Saat Ini")
     tampil = stok.copy()
     tampil["harga_jual"] = tampil["harga_jual"].apply(rupiah)
-    st.dataframe(tampil, use_container_width=True, hide_index=True)
+    st.dataframe(tampil, width="stretch", hide_index=True)
 
 
 # ---------------------------------------------------------------
 # Halaman: Produk & Varian
 # ---------------------------------------------------------------
 def page_produk():
-    st.header("🧴 Produk & Varian")
+    st.header(" Produk & Varian")
     tab1, tab2, tab3 = st.tabs(["Daftar", "Tambah Produk", "Tambah Varian"])
 
     with tab1:
         df = get_stok()
         df["harga_jual"] = df["harga_jual"].apply(rupiah)
-        st.dataframe(df, use_container_width=True, hide_index=True)
+        st.dataframe(df, width="stretch", hide_index=True)
 
     with tab2:
         with st.form("form_produk", clear_on_submit=True):
@@ -182,7 +184,7 @@ def page_produk():
 # Halaman: Transaksi Baru (kasir)
 # ---------------------------------------------------------------
 def page_transaksi():
-    st.header("🛒 Transaksi Baru")
+    st.header(" Transaksi Baru")
 
     if "cart" not in st.session_state:
         st.session_state.cart = []
@@ -255,7 +257,7 @@ def page_transaksi():
 
     df = pd.DataFrame(cart)
     df["subtotal"] = df["jumlah"] * df["harga"]
-    st.dataframe(df, use_container_width=True, hide_index=True)
+    st.dataframe(df, width="stretch", hide_index=True)
     total = int(df["subtotal"].sum())
     st.markdown(f"### Total: {rupiah(total)}")
 
@@ -329,7 +331,7 @@ def page_transaksi():
 # Halaman: Riwayat Penjualan
 # ---------------------------------------------------------------
 def page_riwayat():
-    st.header("🧾 Riwayat Penjualan")
+    st.header(" Riwayat Penjualan")
     df = query(
         """
         SELECT pj.id_penjualan, pj.tanggal_waktu, pj.tipe_transaksi,
@@ -346,7 +348,7 @@ def page_riwayat():
     tipe = st.multiselect("Filter tipe transaksi", ["langsung", "shopee", "pre-order"],
                           default=["langsung", "shopee", "pre-order"])
     df = df[df["tipe_transaksi"].isin(tipe)]
-    st.dataframe(df, use_container_width=True, hide_index=True)
+    st.dataframe(df, width="stretch", hide_index=True)
 
     if not df.empty:
         pilih = st.selectbox("Lihat detail transaksi", df["id_penjualan"])
@@ -361,18 +363,18 @@ def page_riwayat():
             """,
             (pilih,),
         )
-        st.dataframe(det, use_container_width=True, hide_index=True)
+        st.dataframe(det, width="stretch", hide_index=True)
 
 
 # ---------------------------------------------------------------
 # Halaman: Pelanggan
 # ---------------------------------------------------------------
 def page_pelanggan():
-    st.header("👥 Pelanggan")
+    st.header(" Pelanggan")
     tab1, tab2 = st.tabs(["Daftar", "Tambah Pelanggan"])
     with tab1:
         st.dataframe(query("SELECT * FROM pelanggan ORDER BY id_pelanggan"),
-                     use_container_width=True, hide_index=True)
+                     width="stretch", hide_index=True)
     with tab2:
         with st.form("form_pelanggan", clear_on_submit=True):
             nama = st.text_input("Nama pelanggan")
@@ -411,13 +413,13 @@ def page_pelanggan():
 # Halaman: Mutasi Stok
 # ---------------------------------------------------------------
 def page_mutasi():
-    st.header("📦 Mutasi Stok")
+    st.header(" Mutasi Stok")
     tab1, tab2 = st.tabs(["Riwayat", "Catat Mutasi"])
 
     with tab1:
         st.dataframe(
             query("SELECT * FROM mutasi_stok ORDER BY tanggal_waktu DESC, id_mutasi DESC"),
-            use_container_width=True, hide_index=True,
+            width="stretch", hide_index=True,
         )
 
     with tab2:
@@ -469,12 +471,12 @@ def page_mutasi():
 # Navigasi
 # ---------------------------------------------------------------
 PAGES = {
-    "📊 Dashboard": page_dashboard,
-    "🛒 Transaksi Baru": page_transaksi,
-    "🧾 Riwayat Penjualan": page_riwayat,
-    "🧴 Produk & Varian": page_produk,
-    "👥 Pelanggan": page_pelanggan,
-    "📦 Mutasi Stok": page_mutasi,
+    " Dashboard": page_dashboard,
+    " Transaksi Baru": page_transaksi,
+    " Riwayat Penjualan": page_riwayat,
+    " Produk & Varian": page_produk,
+    " Pelanggan": page_pelanggan,
+    " Mutasi Stok": page_mutasi,
 }
 
 st.sidebar.title("Toko Parfum")
