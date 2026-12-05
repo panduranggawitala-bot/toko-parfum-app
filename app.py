@@ -531,5 +531,3 @@ try:
 except mysql.connector.Error as e:
     st.error(f"Tidak bisa terhubung ke database: {e}")
     st.info("Periksa konfigurasi database dan pastikan MySQL sedang berjalan.")
-
-sudah sesuai kan
