@@ -10,6 +10,7 @@ KOLOM_STOK = {
     "volume": "Volume",
     "harga_jual": "Harga Jual",
     "poin_per_item": "Poin/Item",
+    "poin_tukar": "Syarat Tukar Poin",
     "stok": "Stok",
 }
 

@@ -92,28 +92,43 @@ def page_transaksi():
 
             is_member = pel.loc[id_pel, "tipe_pelanggan"] == "member"
             saldo = int(pel.loc[id_pel, "saldo_poin"]) if is_member else 0
-            tukar, poin_dipakai = False, 0
+            tukar, poin_dipakai, varian_gratis = False, 0, None
+
+            # Semua varian promo di katalog yang poinnya cukup & stok fisiknya tersedia (+1 unit hadiah)
+            opsi_tukar = [
+                vid for vid in stok.index
+                if pd.notna(stok.loc[vid, "poin_tukar"])
+                and int(stok.loc[vid, "poin_tukar"]) <= saldo
+                and (tipe_trx == "pre-order" or cart.get(vid, 0) + 1 <= int(stok.loc[vid, "stok"]))
+            ]
 
             if is_member:
                 st.info(f"Saldo poin member **{pel.loc[id_pel, 'nama_pelanggan']}**: **{saldo} poin**")
-                if saldo > 0:
-                    tukar = st.checkbox("Tukar poin (barang gratis, harga Rp 0)")
+                if opsi_tukar:
+                    tukar = st.checkbox("Tukar poin (gratis 1 unit varian promo)")
                     if tukar:
-                        poin_dipakai = st.number_input("Jumlah poin yang dipakai", 1, saldo, min(10, saldo))
+                        varian_gratis = st.selectbox(
+                            "Pilih Varian Hadiah (Terkunci Syarat Poin)",
+                            opsi_tukar,
+                            format_func=lambda i: f"{nama_varian(stok, i)} (-{int(stok.loc[i, 'poin_tukar'])} poin | Stok: {int(stok.loc[i, 'stok'])})",
+                        )
+                        poin_dipakai = int(stok.loc[varian_gratis, "poin_tukar"])
+                        st.caption(f"Poin terpakai otomatis: **{poin_dipakai} poin** (sisa saldo: **{saldo - poin_dipakai} poin**).")
                 else:
-                    st.caption("Poin belum mencukupi untuk ditukar (minimal 1 poin).")
+                    st.caption("Saldo poin belum mencukupi atau stok varian promo sedang kosong.")
 
         with box():
             st.subheader("2. Pilih Varian Parfum")
             id_varian = st.selectbox("Varian", stok.index, format_func=lambda i: label_stok(stok, i))
-            harga_satuan = 0 if tukar else int(stok.loc[id_varian, "harga_jual"])
+            harga_satuan = int(stok.loc[id_varian, "harga_jual"])
 
             a1, a2 = st.columns(2)
             jumlah = a1.number_input("Jumlah Unit", min_value=1, step=1, value=1)
             a2.metric("Harga Satuan (Otomatis)", rupiah(harga_satuan))
 
-            if st.button("Tambah ke Keranjang", use_container_width=True):
-                if tipe_trx != "pre-order" and cart.get(id_varian, 0) + jumlah > int(stok.loc[id_varian, "stok"]):
+            if st.button("Tambah ke Keranjang", use_container_width=True, key="btn_tambah_cart"):
+                extra_gratis = 1 if (tukar and id_varian == varian_gratis) else 0
+                if tipe_trx != "pre-order" and cart.get(id_varian, 0) + jumlah + extra_gratis > int(stok.loc[id_varian, "stok"]):
                     st.error("Stok tidak mencukupi.")
                 else:
                     cart[id_varian] = cart.get(id_varian, 0) + jumlah
@@ -121,15 +136,30 @@ def page_transaksi():
 
     with col_kanan, box():
         st.subheader("3. Ringkasan Keranjang")
-        if not cart:
-            st.info("Keranjang masih kosong. Tambahkan parfum di panel kiri.")
+        ada_hadiah = tukar and varian_gratis is not None
+
+        if not cart and not ada_hadiah:
+            st.info("Keranjang masih kosong. Tambahkan parfum di panel kiri atau aktifkan tukar poin.")
             return
 
-        df = pd.DataFrame({"id_varian": list(cart), "jumlah": list(cart.values())})
-        df["produk"] = df["id_varian"].map(lambda i: nama_varian(stok, i))
-        df["harga"] = 0 if tukar else df["id_varian"].map(lambda i: int(stok.loc[i, "harga_jual"]))
-        df["subtotal"] = df["jumlah"] * df["harga"]
+        rows = []
+        for vid, qty in cart.items():
+            harga = int(stok.loc[vid, "harga_jual"])
+            rows.append({
+                "produk": nama_varian(stok, vid),
+                "jumlah": qty,
+                "harga": harga,
+                "subtotal": qty * harga,
+            })
+        if ada_hadiah:
+            rows.append({
+                "produk": f"{nama_varian(stok, varian_gratis)} (Hadiah Poin)",
+                "jumlah": 1,
+                "harga": 0,
+                "subtotal": 0,
+            })
 
+        df = pd.DataFrame(rows)
         tabel(
             df[["produk", "jumlah", "harga", "subtotal"]],
             {"produk": "Item", "jumlah": "Qty", "harga": "Harga", "subtotal": "Subtotal"},
@@ -140,9 +170,9 @@ def page_transaksi():
         st.divider()
         st.markdown(f"### Total Tagihan: {rupiah(total)}")
 
-        if tukar:
+        if total == 0:
             metode = None
-            st.caption("Metode pembayaran dikosongkan (penukaran poin).")
+            st.caption("Metode pembayaran dikosongkan (lunas dengan penukaran poin).")
         elif tipe_trx == "pre-order":
             metode = st.selectbox("Metode Pembayaran", ["transfer"])
             st.warning("Pre-order wajib DP transfer dan stok tidak langsung berkurang.")
@@ -150,39 +180,51 @@ def page_transaksi():
             metode = st.selectbox("Metode Pembayaran", METODE_BAYAR_LIST)
 
         b1, b2 = st.columns(2)
-        if b1.button("Kosongkan", use_container_width=True):
+        if b1.button("Kosongkan", use_container_width=True, key="btn_kosongkan_cart"):
             cart.clear()
             st.rerun()
 
-        if b2.button("Simpan Transaksi", type="primary", use_container_width=True):
+        if b2.button("Simpan Transaksi", type="primary", use_container_width=True, key="btn_simpan_trx"):
+            # Gabungkan item berbayar + item hadiah poin untuk validasi stok & simpan detail
+            semua_item = dict(cart)
+            if ada_hadiah:
+                semua_item[varian_gratis] = semua_item.get(varian_gratis, 0) + 1
+
             if tipe_trx != "pre-order":
-                for vid, qty in cart.items():
-                    if qty > int(stok.loc[vid, "stok"]):
+                for vid, total_qty in semua_item.items():
+                    if total_qty > int(stok.loc[vid, "stok"]):
                         st.error(f"Stok {nama_varian(stok, vid)} tidak mencukupi.")
                         return
+
             try:
                 now = datetime.now().replace(microsecond=0)
                 poin_didapat = 0
                 with db_cursor() as cur:
                     id_pj = next_id(cur, "penjualan", "id_penjualan", "PJ", 3)
                     cur.execute(
-                        "INSERT INTO penjualan VALUES (%s,%s,%s,%s,%s,%s,%s)",
-                        (id_pj, now, tipe_trx, metode, id_pel, id_kasir, total),
+                        "INSERT INTO penjualan (id_penjualan, tanggal_waktu, tipe_transaksi, metode_pembayaran, "
+                        "id_pelanggan, id_kasir, total_nilai, poin_dipakai) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+                        (id_pj, now, tipe_trx, metode, id_pel, id_kasir, total, poin_dipakai),
                     )
-                    for vid, qty in cart.items():
-                        harga_item = 0 if tukar else int(stok.loc[vid, "harga_jual"])
-                        cur.execute("INSERT INTO detail_penjualan VALUES (%s,%s,%s,%s)", (id_pj, vid, qty, harga_item))
-                        poin_didapat += int(stok.loc[vid, "poin_per_item"]) * qty
+                    for vid, total_qty in semua_item.items():
+                        qty_gratis = 1 if (ada_hadiah and vid == varian_gratis) else 0
+                        qty_berbayar = total_qty - qty_gratis
+                        harga_satuan_db = 0 if qty_berbayar == 0 else int(stok.loc[vid, "harga_jual"])
+                        cur.execute(
+                            "INSERT INTO detail_penjualan VALUES (%s,%s,%s,%s)",
+                            (id_pj, vid, total_qty, harga_satuan_db),
+                        )
+                        poin_didapat += int(stok.loc[vid, "poin_per_item"]) * qty_berbayar
                         if tipe_trx != "pre-order":
                             id_m = next_id(cur, "mutasi_stok", "id_mutasi", "M", 3)
-                            ket = id_pj + (" (tukar poin)" if tukar else "")
+                            ket = id_pj + (f" (tukar {poin_dipakai} poin)" if qty_gratis else "")
                             cur.execute(
                                 "INSERT INTO mutasi_stok (id_mutasi, jenis_mutasi, jumlah, tanggal_waktu, "
                                 "id_varian, id_kasir, keterangan) VALUES (%s,'penjualan',%s,%s,%s,%s,%s)",
-                                (id_m, -qty, now, vid, id_kasir, ket),
+                                (id_m, -total_qty, now, vid, id_kasir, ket),
                             )
                     if is_member:
-                        delta = -poin_dipakai if tukar else poin_didapat
+                        delta = -poin_dipakai + poin_didapat
                         cur.execute("UPDATE pelanggan SET saldo_poin = saldo_poin + %s WHERE id_pelanggan=%s", (delta, id_pel))
                 cart.clear()
                 st.session_state["notif"] = f"Transaksi **{id_pj}** berhasil disimpan!"
@@ -202,7 +244,7 @@ def page_riwayat():
         """
         SELECT pj.id_penjualan, pj.tanggal_waktu, pj.tipe_transaksi,
                COALESCE(pj.metode_pembayaran, 'Tukar Poin') AS metode_pembayaran,
-               pl.nama_pelanggan, k.nama_kasir, pj.total_nilai
+               pl.nama_pelanggan, k.nama_kasir, pj.total_nilai, pj.poin_dipakai
         FROM penjualan pj
         JOIN pelanggan pl ON pl.id_pelanggan = pj.id_pelanggan
         JOIN kasir k ON k.id_kasir = pj.id_kasir
@@ -221,7 +263,7 @@ def page_riwayat():
         {
             "id_penjualan": "No. Nota", "tanggal_waktu": "Waktu Transaksi", "tipe_transaksi": "Kanal",
             "metode_pembayaran": "Metode Bayar", "nama_pelanggan": "Pelanggan",
-            "nama_kasir": "Kasir", "total_nilai": "Total Nilai",
+            "nama_kasir": "Kasir", "total_nilai": "Total Nilai", "poin_dipakai": "Poin Dipakai",
         },
         ["total_nilai"],
     )
@@ -277,39 +319,51 @@ def page_produk():
                     st.error(f"Gagal menyimpan produk: {e}")
 
     with tab3:
-        produk = query("SELECT * FROM produk ORDER BY id_produk").set_index("id_produk")
-        if produk.empty:
-            st.info("Tambahkan produk terlebih dahulu.")
+        if st.session_state.get("role") != "owner":
+            st.info("Hanya owner yang dapat menambahkan varian dan menetapkan harga serta poin.")
         else:
-            with box(), st.form("form_varian", clear_on_submit=True):
-                pilih = st.selectbox(
-                    "Produk Induk", produk.index,
-                    format_func=lambda i: f"{produk.loc[i, 'merek']} - {produk.loc[i, 'nama_produk']}",
-                )
-                c1, c2, c3, c4 = st.columns(4)
-                tipe = c1.selectbox("Tipe Jual", ["decant", "BNIB"])
-                volume = c2.text_input("Volume", placeholder="contoh: 10ml")
-                harga = c3.number_input("Harga Jual (Rp)", min_value=1000, step=10000, value=50000)
-                poin = c4.number_input("Poin per Item", min_value=0, step=1)
-                if st.form_submit_button("Simpan Varian", type="primary"):
-                    vol_clean = "".join(volume.split()).lower()
-                    if vol_clean.isdigit():
-                        vol_clean += "ml"
-                    if not vol_clean:
-                        st.error("Volume wajib diisi.")
-                    elif not query(
-                        "SELECT id_varian FROM varian WHERE id_produk=%s AND tipe_jual=%s AND REPLACE(LOWER(volume),' ','')=%s",
-                        (pilih, tipe, vol_clean),
-                    ).empty:
-                        st.error("Varian dengan tipe jual dan volume tersebut sudah terdaftar.")
-                    else:
-                        try:
-                            with db_cursor() as cur:
-                                new_id = next_id(cur, "varian", "id_varian", "V", 2)
-                                cur.execute("INSERT INTO varian VALUES (%s,%s,%s,%s,%s,%s)", (new_id, tipe, vol_clean, harga, poin, pilih))
-                            st.success(f"Varian **{new_id}** tersimpan.")
-                        except mysql.connector.Error as e:
-                            st.error(f"Gagal menyimpan varian: {e}")
+            produk = query("SELECT * FROM produk ORDER BY id_produk").set_index("id_produk")
+            if produk.empty:
+                st.info("Tambahkan produk terlebih dahulu.")
+            else:
+                with box():
+                    pilih = st.selectbox(
+                        "Produk Induk", produk.index,
+                        format_func=lambda i: f"{produk.loc[i, 'merek']} - {produk.loc[i, 'nama_produk']}",
+                        key="var_produk_induk",
+                    )
+                    c1, c2, c3, c4, c5 = st.columns(5)
+                    tipe = c1.selectbox("Tipe Jual", ["decant", "BNIB"], key="var_tipe")
+                    volume = c2.text_input("Volume", placeholder="contoh: 10ml", key="var_vol")
+                    harga = c3.number_input("Harga Jual (Rp)", min_value=1000, step=10000, value=50000, key="var_harga")
+                    poin = c4.number_input("Poin per Item", min_value=0, step=1, key="var_poin")
+                    poin_tukar = c5.number_input("Syarat Tukar Poin (0=Tidak)", min_value=0, step=1, value=0, key="var_tukar")
+
+                    if st.button("Simpan Varian", type="primary", key="btn_simpan_varian"):
+                        vol_clean = "".join(volume.split()).lower()
+                        if vol_clean.isdigit():
+                            vol_clean += "ml"
+                        if not vol_clean:
+                            st.error("Volume wajib diisi.")
+                        elif not query(
+                            "SELECT id_varian FROM varian WHERE id_produk=%s AND tipe_jual=%s AND REPLACE(LOWER(volume),' ','')=%s",
+                            (pilih, tipe, vol_clean),
+                        ).empty:
+                            st.error("Varian dengan tipe jual dan volume tersebut sudah terdaftar.")
+                        else:
+                            try:
+                                with db_cursor() as cur:
+                                    new_id = next_id(cur, "varian", "id_varian", "V", 2)
+                                    poin_tukar_val = None if poin_tukar == 0 else int(poin_tukar)
+                                    cur.execute(
+                                        "INSERT INTO varian (id_varian, tipe_jual, volume, harga_jual, poin_per_item, id_produk, poin_tukar) "
+                                        "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                                        (new_id, tipe, vol_clean, harga, poin, pilih, poin_tukar_val),
+                                    )
+                                st.session_state["notif"] = f"Varian **{new_id}** tersimpan."
+                                st.rerun()
+                            except mysql.connector.Error as e:
+                                st.error(f"Gagal menyimpan varian: {e}")
 
     with tab4:
         if st.session_state.get("role") != "owner":
@@ -321,20 +375,29 @@ def page_produk():
                     "Pilih Varian yang Akan Diubah", stok_var.index,
                     format_func=lambda i: f"{nama_varian(stok_var, i)} (Harga saat ini: {rupiah(stok_var.loc[i, 'harga_jual'])})",
                 )
-                harga_lama, poin_lama = int(stok_var.loc[pilih_v, "harga_jual"]), int(stok_var.loc[pilih_v, "poin_per_item"])
+                harga_lama = int(stok_var.loc[pilih_v, "harga_jual"])
+                poin_lama = int(stok_var.loc[pilih_v, "poin_per_item"])
+                tukar_lama = int(stok_var.loc[pilih_v, "poin_tukar"]) if pd.notna(stok_var.loc[pilih_v, "poin_tukar"]) else 0
                 with st.form("form_ubah_harga"):
-                    c1, c2 = st.columns(2)
+                    c1, c2, c3 = st.columns(3)
                     harga_baru = c1.number_input("Harga Jual Baru (Rp)", 1000, step=10000, value=harga_lama, key=f"h_{pilih_v}")
                     poin_baru = c2.number_input("Poin per Item Baru", 0, step=1, value=poin_lama, key=f"p_{pilih_v}")
+                    tukar_baru = c3.number_input("Syarat Tukar Poin (0=Tidak)", 0, step=1, value=tukar_lama, key=f"t_{pilih_v}")
                     if st.form_submit_button("Simpan Perubahan Harga", type="primary"):
-                        if (harga_baru, poin_baru) == (harga_lama, poin_lama):
+                        if (harga_baru, poin_baru, tukar_baru) == (harga_lama, poin_lama, tukar_lama):
                             st.warning("Tidak ada perubahan.")
                         else:
-                            with db_cursor() as cur:
-                                cur.execute("UPDATE varian SET harga_jual=%s, poin_per_item=%s WHERE id_varian=%s", (harga_baru, poin_baru, pilih_v))
-                            st.success(f"Varian **{pilih_v}** diperbarui: **{rupiah(harga_baru)}** ({poin_baru} poin/item).")
-                            st.session_state["notif"] = f"Varian **{pilih_v}** diperbarui: **{rupiah(harga_baru)}** ({poin_baru} poin/item)."
-                            st.rerun()
+                            tukar_val = None if tukar_baru == 0 else int(tukar_baru)
+                            try:
+                                with db_cursor() as cur:
+                                    cur.execute(
+                                        "UPDATE varian SET harga_jual=%s, poin_per_item=%s, poin_tukar=%s WHERE id_varian=%s",
+                                        (harga_baru, poin_baru, tukar_val, pilih_v),
+                                    )
+                                st.session_state["notif"] = f"Varian **{pilih_v}** diperbarui: **{rupiah(harga_baru)}** ({poin_baru} poin/item)."
+                                st.rerun()
+                            except mysql.connector.Error as e:
+                                st.error(f"Gagal memperbarui varian: {e}")
 
 
 # ---------------------------------------------------------------
@@ -408,17 +471,30 @@ def page_mutasi():
     with tab2:
         stok = get_stok().set_index("id_varian")
         kasir = query("SELECT id_kasir, nama_kasir FROM kasir WHERE is_active=1").set_index("id_kasir")
-        with box(), st.form("form_mutasi", clear_on_submit=True):
+        with box():
             c1, c2 = st.columns(2)
-            id_varian = c1.selectbox("Varian Parfum", stok.index, format_func=lambda i: label_stok(stok, i))
-            jenis_pilih = c2.selectbox("Jenis Mutasi", ["restock", "retur", "pecah", "kadaluwarsa", "tester", "pelunasan pre-order"])
+            id_varian = c1.selectbox(
+                "Varian Parfum", stok.index,
+                format_func=lambda i: f"{nama_varian(stok, i)} (Stok: {int(stok.loc[i, 'stok'])})",
+                key="mutasi_varian",
+            )
+            jenis_pilih = c2.selectbox(
+                "Jenis Mutasi",
+                ["restock", "retur", "pecah", "kadaluwarsa", "tester", "pelunasan pre-order"],
+                key="mutasi_jenis",
+            )
 
             c3, c4 = st.columns(2)
-            jumlah = c3.number_input("Jumlah Unit (angka positif)", min_value=1, step=1)
-            id_kasir = c4.selectbox("Dicatat Oleh", kasir.index, index=idx_kasir_login(kasir.index), format_func=lambda i: kasir.loc[i, "nama_kasir"])
-            ket = st.text_input("Keterangan (wajib isi nomor nota/alasan)").strip()
+            jumlah = c3.number_input("Jumlah Unit (angka positif)", min_value=1, step=1, key="mutasi_jumlah")
+            id_kasir = c4.selectbox(
+                "Dicatat Oleh", kasir.index,
+                index=idx_kasir_login(kasir.index),
+                format_func=lambda i: kasir.loc[i, "nama_kasir"],
+                key="mutasi_kasir",
+            )
+            ket = st.text_input("Keterangan (wajib isi nomor nota/alasan)", key="mutasi_ket").strip()
 
-            if st.form_submit_button("Simpan Mutasi", type="primary"):
+            if st.button("Simpan Mutasi", type="primary", key="btn_simpan_mutasi"):
                 jenis_db = "penjualan" if jenis_pilih == "pelunasan pre-order" else jenis_pilih
                 masuk = jenis_db in ("restock", "retur")
                 nilai = jumlah if masuk else -jumlah
@@ -427,14 +503,18 @@ def page_mutasi():
                 elif not masuk and int(stok.loc[id_varian, "stok"]) + nilai < 0:
                     st.error("Stok tidak mencukupi untuk mutasi pengurangan ini.")
                 else:
-                    with db_cursor() as cur:
-                        new_id = next_id(cur, "mutasi_stok", "id_mutasi", "M", 3)
-                        cur.execute(
-                            "INSERT INTO mutasi_stok (id_mutasi, jenis_mutasi, jumlah, tanggal_waktu, id_varian, id_kasir, keterangan) "
-                            "VALUES (%s,%s,%s,%s,%s,%s,%s)",
-                            (new_id, jenis_db, nilai, datetime.now().replace(microsecond=0), id_varian, id_kasir, ket),
-                        )
-                    st.success(f"Mutasi **{new_id}** berhasil dicatat.")
+                    try:
+                        with db_cursor() as cur:
+                            new_id = next_id(cur, "mutasi_stok", "id_mutasi", "M", 3)
+                            cur.execute(
+                                "INSERT INTO mutasi_stok (id_mutasi, jenis_mutasi, jumlah, tanggal_waktu, id_varian, id_kasir, keterangan) "
+                                "VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                                (new_id, jenis_db, nilai, datetime.now().replace(microsecond=0), id_varian, id_kasir, ket),
+                            )
+                        st.session_state["notif"] = f"Mutasi **{new_id}** ({nama_varian(stok, id_varian)}) berhasil dicatat."
+                        st.rerun()
+                    except mysql.connector.Error as e:
+                        st.error(f"Gagal mencatat mutasi stok: {e}")
 
 
 # ---------------------------------------------------------------
@@ -463,11 +543,13 @@ def page_kasir():
                 if target == st.session_state.get("id_kasir") and status_baru == "Nonaktif":
                     st.error("Tidak dapat menonaktifkan akun yang sedang Anda gunakan.")
                 else:
-                    with db_cursor() as cur:
-                        cur.execute("UPDATE kasir SET is_active = %s WHERE id_kasir = %s", (int(status_baru == "Aktif"), target))
-                    st.success(f"Status akun {target} diperbarui menjadi {status_baru}.")
-                    st.session_state["notif"] = f"Status akun {target} diperbarui menjadi {status_baru}."
-                    st.rerun()
+                    try:
+                        with db_cursor() as cur:
+                            cur.execute("UPDATE kasir SET is_active = %s WHERE id_kasir = %s", (int(status_baru == "Aktif"), target))
+                        st.session_state["notif"] = f"Status akun {target} diperbarui menjadi {status_baru}."
+                        st.rerun()
+                    except mysql.connector.Error as e:
+                        st.error(f"Gagal mengubah status akun: {e}")
 
         with c_kanan, box():
             st.subheader("Reset Password Kasir")
@@ -478,18 +560,21 @@ def page_kasir():
                     st.error("Password baru wajib diisi.")
                 else:
                     pw_hash = hashlib.sha256(pw_baru.encode()).hexdigest()
-                    with db_cursor() as cur:
-                        cur.execute("UPDATE kasir SET password_hash = %s WHERE id_kasir = %s", (pw_hash, target_pw))
-                    st.success(f"Password untuk akun **{target_pw}** berhasil direset.")
+                    try:
+                        with db_cursor() as cur:
+                            cur.execute("UPDATE kasir SET password_hash = %s WHERE id_kasir = %s", (pw_hash, target_pw))
+                        st.success(f"Password untuk akun **{target_pw}** berhasil direset.")
+                    except mysql.connector.Error as e:
+                        st.error(f"Gagal mereset password: {e}")
 
-    with tab2, box(), st.form("form_kasir", clear_on_submit=True):
+    with tab2, box():
         c1, c2 = st.columns(2)
-        nama = c1.text_input("Nama Lengkap Kasir", placeholder="contoh: Rina").strip()
-        username = c2.text_input("Username Login", placeholder="contoh: rina_kasir").strip()
+        nama = c1.text_input("Nama Lengkap Kasir", placeholder="contoh: Rina", key="ks_nama").strip()
+        username = c2.text_input("Username Login", placeholder="contoh: rina_kasir", key="ks_user").strip()
         c3, c4 = st.columns(2)
-        password = c3.text_input("Password", type="password").strip()
-        role = c4.selectbox("Role", ["kasir", "owner"])
-        if st.form_submit_button("Simpan Kasir Baru", type="primary"):
+        password = c3.text_input("Password", type="password", key="ks_pw").strip()
+        role = c4.selectbox("Role", ["kasir", "owner"], key="ks_role")
+        if st.button("Simpan Kasir Baru", type="primary", key="btn_simpan_kasir"):
             if not (nama and username and password):
                 st.error("Nama, username, dan password wajib diisi.")
             else:
@@ -501,7 +586,8 @@ def page_kasir():
                             "INSERT INTO kasir (id_kasir, nama_kasir, username, password_hash, role, is_active) VALUES (%s,%s,%s,%s,%s,TRUE)",
                             (new_id, nama, username, pw_hash, role),
                         )
-                    st.success(f"Akun {new_id} ({nama}) berhasil ditambahkan.")
+                    st.session_state["notif"] = f"Akun {new_id} ({nama}) berhasil ditambahkan."
+                    st.rerun()
                 except mysql.connector.Error as e:
                     st.error(f"Gagal menyimpan (username mungkin sudah digunakan): {e}")
 

@@ -50,13 +50,13 @@ def get_stok() -> pd.DataFrame:
     return query(
         """
         SELECT v.id_varian, p.merek, p.nama_produk, v.tipe_jual, v.volume,
-               v.harga_jual, v.poin_per_item,
+               v.harga_jual, v.poin_per_item, v.poin_tukar,
                COALESCE(SUM(m.jumlah), 0) AS stok
         FROM varian v
         JOIN produk p ON p.id_produk = v.id_produk
         LEFT JOIN mutasi_stok m ON m.id_varian = v.id_varian
         GROUP BY v.id_varian, p.merek, p.nama_produk, v.tipe_jual, v.volume,
-                 v.harga_jual, v.poin_per_item
+                 v.harga_jual, v.poin_per_item, v.poin_tukar
         ORDER BY v.id_varian
         """
     )
