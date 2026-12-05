@@ -152,7 +152,6 @@ def page_transaksi():
         b1, b2 = st.columns(2)
         if b1.button("Kosongkan", use_container_width=True):
             cart.clear()
-            st.session_state["notif"] = f"Transaksi **{id_pj}** berhasil disimpan!"
             st.rerun()
 
         if b2.button("Simpan Transaksi", type="primary", use_container_width=True):
@@ -186,7 +185,7 @@ def page_transaksi():
                         delta = -poin_dipakai if tukar else poin_didapat
                         cur.execute("UPDATE pelanggan SET saldo_poin = saldo_poin + %s WHERE id_pelanggan=%s", (delta, id_pel))
                 cart.clear()
-                st.success(f"Transaksi **{id_pj}** berhasil disimpan!")
+                st.session_state["notif"] = f"Transaksi **{id_pj}** berhasil disimpan!"
                 st.rerun()
             except Exception as e:
                 st.error(f"Gagal menyimpan transaksi: {e}")
