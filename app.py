@@ -407,7 +407,7 @@ def page_pelanggan():
     st.title("Data Pelanggan")
     st.caption("Pendaftaran member baru dan pemantauan saldo poin pelanggan")
 
-    tab1, tab2 = st.tabs(["Daftar Pelanggan", "Daftar Member Baru"])
+    tab1, tab2, tab3 = st.tabs(["Daftar Pelanggan", "Daftar Member Baru", "Edit Data Member"])
 
     with tab1:
         st.info("Pembeli non-member dicatat terpusat menggunakan akun umum bawaan (**PL00 - Pelanggan**).")
@@ -433,6 +433,39 @@ def page_pelanggan():
                     st.success(f"Member **{new_id} ({nama})** berhasil didaftarkan.")
                 except mysql.connector.Error as e:
                     st.error(f"Gagal menyimpan (nomor HP mungkin sudah terdaftar): {e}")
+
+    with tab3, box():
+        df_edit = query("SELECT id_pelanggan, nama_pelanggan, no_hp FROM pelanggan WHERE id_pelanggan <> 'PL00' ORDER BY id_pelanggan")
+        if df_edit.empty:
+            st.info("Belum ada data member yang dapat diedit.")
+        else:
+            opsi = {
+                f"{r['id_pelanggan']} - {r['nama_pelanggan']} ({r['no_hp'] or '-'})": r
+                for _, r in df_edit.iterrows()
+            }
+            pilihan = st.selectbox("Pilih Member", list(opsi.keys()))
+            row_terpilih = opsi[pilihan]
+
+            with st.form("form_edit_pelanggan"):
+                c1, c2 = st.columns(2)
+                nama_baru = c1.text_input("Nama Lengkap Pelanggan", value=row_terpilih["nama_pelanggan"]).strip()
+                hp_baru = c2.text_input("Nomor HP (10-14 digit, diawali 08)", value=row_terpilih["no_hp"] or "", max_chars=14).strip()
+                if st.form_submit_button("Simpan Perubahan", type="primary"):
+                    if not nama_baru:
+                        st.error("Nama wajib diisi.")
+                    elif not validasi_no_hp(hp_baru):
+                        st.error("Nomor HP wajib angka 10-14 digit dan diawali '08'.")
+                    else:
+                        try:
+                            with db_cursor() as cur:
+                                cur.execute(
+                                    "UPDATE pelanggan SET nama_pelanggan = %s, no_hp = %s WHERE id_pelanggan = %s",
+                                    (nama_baru, hp_baru, row_terpilih["id_pelanggan"]),
+                                )
+                            st.success(f"Data **{row_terpilih['id_pelanggan']}** berhasil diperbarui menjadi **{nama_baru}**.")
+                            st.rerun()
+                        except mysql.connector.Error as e:
+                            st.error(f"Gagal memperbarui data (nomor HP mungkin sudah terdaftar): {e}")
 
 
 # ---------------------------------------------------------------
