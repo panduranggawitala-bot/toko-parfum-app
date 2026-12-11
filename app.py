@@ -74,6 +74,72 @@ def page_transaksi():
     pel = query("SELECT * FROM pelanggan ORDER BY id_pelanggan").set_index("id_pelanggan")
     stok = get_stok().set_index("id_varian")
 
+    # =========================================================================
+    # FITUR PELUNASAN PRE-ORDER (Otomatis cek stok, potong mutasi_stok & ubah ke 'langsung')
+    # =========================================================================
+    df_po = query("""
+        SELECT pj.id_penjualan, pj.tanggal_waktu, pl.nama_pelanggan,
+               dp.id_varian, pr.merek, pr.nama_produk, v.tipe_jual, v.volume,
+               dp.jumlah, pj.total_nilai
+        FROM penjualan pj
+        JOIN pelanggan pl ON pj.id_pelanggan = pl.id_pelanggan
+        JOIN detail_penjualan dp ON pj.id_penjualan = dp.id_penjualan
+        JOIN varian v ON dp.id_varian = v.id_varian
+        JOIN produk pr ON v.id_produk = pr.id_produk
+        WHERE pj.tipe_transaksi = 'pre-order'
+        ORDER BY pj.tanggal_waktu ASC
+    """)
+
+    if not df_po.empty:
+        with st.expander(f"Pelunasan Pesanan Pre-Order ({df_po['id_penjualan'].nunique()} nota aktif)", expanded=False):
+            # Kelompokkan per id_penjualan agar semua item dalam 1 nota PO dicek & dipotong bersamaan
+            nota_list = df_po["id_penjualan"].unique().tolist()
+            p1, p2 = st.columns([3, 1], vertical_alignment="bottom")
+
+            def label_nota_po(pid):
+                sub = df_po[df_po["id_penjualan"] == pid]
+                pel_nama = sub.iloc[0]["nama_pelanggan"]
+                tot = int(sub.iloc[0]["total_nilai"])
+                items_txt = ", ".join(f"{r['merek']} {r['nama_produk']} ({r['volume']}) x{int(r['jumlah'])}" for _, r in sub.iterrows())
+                return f"{pid} | {pel_nama} — {items_txt} ({rupiah(tot)})"
+
+            pilih_pid = p1.selectbox("Pilih Nota Pre-Order", nota_list, format_func=label_nota_po, key="sb_pelunasan_po")
+            sub_po = df_po[df_po["id_penjualan"] == pilih_pid]
+
+            if p2.button("Lunasi & Serahkan", type="primary", use_container_width=True, key="btn_lunasi_po"):
+                # 1. Validasi stok untuk SEMUA item dalam nota PO tersebut
+                kurang = []
+                for _, r in sub_po.iterrows():
+                    vid_po, qty_po = r["id_varian"], int(r["jumlah"])
+                    stok_ada = int(stok.loc[vid_po, "stok"])
+                    if stok_ada < qty_po:
+                        kurang.append(f"{nama_varian(stok, vid_po)} (ada {stok_ada}, butuh {qty_po})")
+
+                if kurang:
+                    st.error("Stok belum mencukupi untuk: " + "; ".join(kurang) + ". Silakan restock dulu.")
+                else:
+                    try:
+                        now_po = datetime.now().replace(microsecond=0)
+                        id_kasir_po = kasir.index[idx_kasir_login(kasir.index)]
+                        with db_cursor() as cur:
+                            # 2. Potong stok semua item di nota PO tersebut
+                            for _, r in sub_po.iterrows():
+                                id_m = next_id(cur, "mutasi_stok", "id_mutasi", "M", 3)
+                                cur.execute(
+                                    "INSERT INTO mutasi_stok (id_mutasi, jenis_mutasi, jumlah, tanggal_waktu, "
+                                    "id_varian, id_kasir, keterangan) VALUES (%s,'penjualan',%s,%s,%s,%s,%s)",
+                                    (id_m, -int(r["jumlah"]), now_po, r["id_varian"], id_kasir_po, f"Pelunasan pre-order {pilih_pid}"),
+                                )
+                            # 3. Ubah status nota dari 'pre-order' menjadi 'langsung'
+                            cur.execute(
+                                "UPDATE penjualan SET tipe_transaksi = 'langsung' WHERE id_penjualan = %s",
+                                (pilih_pid,),
+                            )
+                        st.session_state["notif"] = f"Nota pre-order **{pilih_pid}** berhasil dilunasi & seluruh item telah diserahkan!"
+                        st.rerun()
+                    except Exception as e:
+                        st.error(f"Gagal memproses pelunasan: {e}")
+
     col_kiri, col_kanan = st.columns([1.25, 1], gap="large")
 
     with col_kiri:
@@ -88,9 +154,12 @@ def page_transaksi():
                 "Pelanggan", pel.index,
                 format_func=lambda i: f"{pel.loc[i, 'nama_pelanggan']} ({pel.loc[i, 'tipe_pelanggan']})",
             )
-            tipe_trx = c3.selectbox("Tipe Transaksi", TIPE_TRANSAKSI_LIST)
-
             is_member = pel.loc[id_pel, "tipe_pelanggan"] == "member"
+            opsi_tipe_trx = TIPE_TRANSAKSI_LIST if is_member else [t for t in TIPE_TRANSAKSI_LIST if t != "pre-order"]
+            tipe_trx = c3.selectbox("Tipe Transaksi", opsi_tipe_trx)
+            if not is_member:
+                st.caption("Pelanggan non-member (**PL00**) tidak dapat melakukan **pre-order** karena tidak memiliki data kontak.")
+
             saldo = int(pel.loc[id_pel, "saldo_poin"]) if is_member else 0
             tukar, poin_dipakai, varian_gratis = False, 0, None
 
@@ -185,6 +254,10 @@ def page_transaksi():
             st.rerun()
 
         if b2.button("Simpan Transaksi", type="primary", use_container_width=True, key="btn_simpan_trx"):
+            if tipe_trx == "pre-order" and not is_member:
+                st.error("Pelanggan non-member tidak dapat melakukan pre-order. Daftarkan sebagai member terlebih dahulu.")
+                return
+
             # Gabungkan item berbayar + item hadiah poin untuk validasi stok & simpan detail
             semua_item = dict(cart)
             if ada_hadiah:
